@@ -1,0 +1,92 @@
+name: Portable builds
+run-name: Portable builds for ${{ inputs.source_ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch or full commit SHA in this fork
+        type: string
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+
+      # The workflow runs from main, but the requested source may be a feature branch.
+      - name: Record source commit
+        id: source
+        shell: pwsh
+        run: |
+          $sha = git rev-parse HEAD
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "Source commit [$sha]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/commit/$sha)" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build WindowScatter.slnx -c Release -warnaserror
+
+      - name: Test
+        run: dotnet test tests/WindowScatter.Tests -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Publish self-contained exe
+        run: >
+          dotnet publish src/WindowScatter/WindowScatter.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -o publish/full
+
+      - name: Publish framework-dependent exe
+        run: >
+          dotnet publish src/WindowScatter/WindowScatter.csproj -c Release -r win-x64 --self-contained false
+          -p:PublishSingleFile=true -o publish/lightweight
+
+      # Both executables share a single-instance mutex, so run them one at a time.
+      - name: Smoke test both standalone files
+        shell: pwsh
+        run: |
+          foreach ($variant in 'full', 'lightweight') {
+            $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "smoke-$variant")
+            $exe = Copy-Item "publish/$variant/WindowScatter.exe" -Destination $dir.FullName -PassThru
+            $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $dir.FullName -PassThru
+            Start-Sleep -Seconds 10
+            if ($p.HasExited) { throw "$variant exited at startup with code $($p.ExitCode)" }
+            & $exe.FullName --quit
+            if (-not $p.WaitForExit(15000)) { $p.Kill(); throw "$variant did not quit" }
+            if ($p.ExitCode -ne 0) { throw "$variant exited with code $($p.ExitCode)" }
+            $log = Join-Path $env:LOCALAPPDATA 'WindowScatter/log.txt'
+            if (Test-Path $log) {
+              Get-Content $log -Tail 20
+              if (Select-String -Path $log -Pattern '\[ERROR\]' -Quiet) { throw "$variant logged errors" }
+            }
+            $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
+            $result = "- $variant passed ($($exe.Length) bytes, SHA-256 $hash)"
+            Write-Host $result
+            $result >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WindowScatter-full-${{ steps.source.outputs.sha }}
+          path: publish/full/WindowScatter.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: WindowScatter-lightweight-${{ steps.source.outputs.sha }}
+          path: publish/lightweight/WindowScatter.exe
+          if-no-files-found: error
+          retention-days: 14
