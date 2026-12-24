@@ -59,6 +59,7 @@ namespace WindowScatter
             RadiusSlider.Value = s.CornerRadius;
             TitlesBox.IsChecked = s.ShowWindowTitles;
             CenterBox.IsChecked = s.CenterActiveWindow;
+            AllMonitorsBox.IsChecked = s.ShowOnAllMonitors;
 
             SpeedSlider.Value = s.AnimationSpeed;
             SameReturnBox.IsChecked = s.ReturnAnimationSpeed == null;
@@ -98,7 +99,7 @@ namespace WindowScatter
         private sealed record Form(
             string Hotkey, string AppHotkey, bool HotCorner, string Corner, int Delay, bool Fullscreen,
             bool Blur, double Dim, double BlurStrength, string Color, bool Glow, bool Rounded, double Radius,
-            bool Titles, bool Center, double Speed, double? ReturnSpeed, bool Wallpaper, bool Updates, bool Startup);
+            bool Titles, bool Center, bool AllMonitors, double Speed, double? ReturnSpeed, bool Wallpaper, bool Updates, bool Startup);
 
         private Form ReadForm() => new(
             HotkeyBox.Text.Trim(),
@@ -116,6 +117,7 @@ namespace WindowScatter
             Math.Round(RadiusSlider.Value),
             TitlesBox.IsChecked == true,
             CenterBox.IsChecked == true,
+            AllMonitorsBox.IsChecked == true,
             Math.Round(SpeedSlider.Value, 2),
             SameReturnBox.IsChecked == true ? null : Math.Round(ReturnSlider.Value, 2),
             WallpaperBox.IsChecked == true,
@@ -146,6 +148,7 @@ namespace WindowScatter
                 if (f.Radius != was.Radius) s.CornerRadius = f.Radius;
                 if (f.Titles != was.Titles) s.ShowWindowTitles = f.Titles;
                 if (f.Center != was.Center) s.CenterActiveWindow = f.Center;
+                if (f.AllMonitors != was.AllMonitors) s.ShowOnAllMonitors = f.AllMonitors;
                 if (f.Speed != was.Speed) s.AnimationSpeed = f.Speed;
                 if (f.ReturnSpeed != was.ReturnSpeed) s.ReturnAnimationSpeed = f.ReturnSpeed;
                 if (f.Wallpaper != was.Wallpaper) s.KeepWallpaperAnimating = f.Wallpaper;

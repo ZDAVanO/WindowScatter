@@ -98,6 +98,7 @@
 
                 <CheckBox x:Name="TitlesBox" Content="Show window titles"/>
                 <CheckBox x:Name="CenterBox" Content="Put the window you were using in the middle"/>
+                <CheckBox x:Name="AllMonitorsBox" Content="Show overview on all monitors simultaneously"/>
 
                 <TextBlock Text="Animation" Style="{StaticResource Section}"/>
                 <TextBlock x:Name="SpeedLabel" Text="Scatter"/>

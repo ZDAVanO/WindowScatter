@@ -27,7 +27,7 @@ namespace WindowScatter
         private RegisteredWaitHandle? toggleWait;
         private RegisteredWaitHandle? quitWait;
         private RegisteredWaitHandle? settingsWait;
-        private MainWindow? overlay;
+        private OverviewController? overlay;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -75,7 +75,7 @@ namespace WindowScatter
                 ex.SetObserved();
             };
 
-            overlay = new MainWindow();
+            overlay = new OverviewController();
             overlay.Initialize();
 
             toggleWait = ThreadPool.RegisterWaitForSingleObject(toggleEvent,

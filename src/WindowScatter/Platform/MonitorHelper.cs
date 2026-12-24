@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using static WindowScatter.Win32Interop;
 
@@ -24,8 +25,35 @@ namespace WindowScatter
             public int Right => Left + Width;
             public int Bottom => Top + Height;
 
+            public RECT ToLocal(RECT frame) => new RECT
+            {
+                Left = frame.Left - Left,
+                Top = frame.Top - Top,
+                Right = frame.Right - Left,
+                Bottom = frame.Bottom - Top
+            };
+
             public override string ToString() =>
                 $"Monitor: {Width}x{Height} at ({Left},{Top}){(IsPrimary ? " [PRIMARY]" : "")}";
+        }
+
+        // The first overlay takes focus and stays on the monitor under the cursor.
+        public static List<MonitorBounds> GetOverviewMonitors(POINT cursor, bool all)
+        {
+            var monitors = new List<MonitorBounds> { GetMonitorFromPoint(cursor.X, cursor.Y) };
+            if (all)
+            {
+                EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (handle, _, _, _) =>
+                {
+                    if (handle != monitors[0].Handle)
+                    {
+                        var monitor = GetMonitorBounds(handle);
+                        if (monitor.Handle != IntPtr.Zero) monitors.Add(monitor);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            return monitors;
         }
 
         public static MonitorBounds GetMonitorFromCursor()
@@ -108,12 +136,31 @@ namespace WindowScatter
             return new MonitorBounds { Width = w, Height = h, IsPrimary = true, WorkArea = new ThumbRect(0, 0, w, h) };
         }
 
-        /// <summary>A window belongs to the monitor its center is on, so large windows land on exactly one.</summary>
-        public static bool IsWindowOnMonitor(RECT windowRect, MonitorBounds monitor)
+        /// <summary>Assign each window once, even when it straddles a monitor boundary.</summary>
+        public static MonitorBounds? FindWindowMonitor(RECT frame, ICollection<MonitorBounds> monitors)
         {
-            int cx = windowRect.Left + windowRect.Width / 2;
-            int cy = windowRect.Top + windowRect.Height / 2;
-            return cx >= monitor.Left && cx < monitor.Right && cy >= monitor.Top && cy < monitor.Bottom;
+            int cx = frame.Left + frame.Width / 2;
+            int cy = frame.Top + frame.Height / 2;
+            MonitorBounds? best = null;
+            long largest = 0;
+            foreach (var m in monitors)
+            {
+                if (cx >= m.Left && cx < m.Right && cy >= m.Top && cy < m.Bottom) return m;
+
+                // With staggered displays the center can fall in a gap. Keep
+                // the existing center-only rule for the cursor-only overview.
+                if (monitors.Count == 1) continue;
+                int width = Math.Min(frame.Right, m.Right) - Math.Max(frame.Left, m.Left);
+                int height = Math.Min(frame.Bottom, m.Bottom) - Math.Max(frame.Top, m.Top);
+                if (width <= 0 || height <= 0) continue;
+                long area = (long)width * height;
+                if (area > largest)
+                {
+                    best = m;
+                    largest = area;
+                }
+            }
+            return best;
         }
     }
 }

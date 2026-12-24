@@ -24,6 +24,16 @@ public class AppSettingsTests
     }
 
     [Fact]
+    public void All_monitors_is_opt_in_and_survives_a_round_trip()
+    {
+        var settings = AppSettings.Parse("{}")!.Normalize();
+        Assert.False(settings.ShowOnAllMonitors);
+        settings.ShowOnAllMonitors = true;
+        string json = System.Text.Json.JsonSerializer.Serialize(settings);
+        Assert.True(AppSettings.Parse(json)!.Normalize().ShowOnAllMonitors);
+    }
+
+    [Fact]
     public void Glow_is_off_unless_turned_on()
     {
         Assert.False(AppSettings.Parse("{}")!.HighlightGlow);

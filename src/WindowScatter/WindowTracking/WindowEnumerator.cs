@@ -1,13 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using static WindowScatter.Win32Interop;
 
 namespace WindowScatter
 {
     /// <summary>
-    /// Lists the windows that Alt+Tab would show on a given monitor, top of the
+    /// Groups the windows that Alt+Tab would show by monitor, top of the
     /// Z-order first.
     ///
     /// Filtering is structural (owner, tool-window and no-activate styles, cloaking,
@@ -41,24 +42,22 @@ namespace WindowScatter
         public static IntPtr ShownOwnWindow { get; set; }
         private readonly Dictionary<uint, string> processNames = new Dictionary<uint, string>();
 
-        public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds monitor)
+        public Dictionary<MonitorHelper.MonitorBounds, List<WindowInfo>> EnumerateVisibleWindows(List<MonitorHelper.MonitorBounds> monitors)
         {
-            var windows = new List<WindowInfo>();
+            var windows = monitors.ToDictionary(m => m, _ => new List<WindowInfo>());
             processNames.Clear(); // PIDs get reused; only cache within one pass
 
             EnumWindows((h, _) =>
             {
                 try
                 {
-                    var info = TryCreate(h, monitor);
-                    if (info != null)
-                        windows.Add(info);
+                    TryAdd(h, windows);
                 }
                 catch (Exception ex)
                 {
                     Log.Error("Enumerating window", ex);
                 }
-                return windows.Count < MaxWindows;
+                return windows.Values.Any(group => group.Count < MaxWindows);
             }, IntPtr.Zero);
 
             return windows;
@@ -79,56 +78,50 @@ namespace WindowScatter
             return !ExcludedClasses.Contains(GetWindowClass(h));
         }
 
-        private WindowInfo? TryCreate(IntPtr h, MonitorHelper.MonitorBounds monitor)
+        private void TryAdd(IntPtr h, Dictionary<MonitorHelper.MonitorBounds, List<WindowInfo>> windows)
         {
             if (!IsWindowVisible(h) || IsIconic(h))
-                return null;
+                return;
 
             int ex = GetWindowLong(h, GWL_EXSTYLE);
             bool appWindow = (ex & WS_EX_APPWINDOW) != 0;
             if (!appWindow)
             {
                 if ((ex & WS_EX_TOOLWINDOW) != 0 || (ex & WS_EX_NOACTIVATE) != 0)
-                    return null;
+                    return;
                 if (GetWindow(h, GW_OWNER) != IntPtr.Zero)
-                    return null;
+                    return;
             }
 
             if (IsCloaked(h))
-                return null;
+                return;
 
             GetWindowThreadProcessId(h, out uint pid);
             if (pid == ownProcessId && h != ShownOwnWindow)
-                return null;
+                return;
 
             string title = GetWindowTitle(h);
             if (string.IsNullOrWhiteSpace(title) || ExcludedTitles.Contains(title))
-                return null;
+                return;
 
             if (ExcludedClasses.Contains(GetWindowClass(h)))
-                return null;
+                return;
 
             if (!GetWindowRect(h, out RECT windowRect) || !TryGetFrameBounds(h, out RECT frame))
-                return null;
+                return;
 
             if (frame.Width < MinSize || frame.Height < MinSize)
-                return null;
+                return;
 
-            if (!MonitorHelper.IsWindowOnMonitor(frame, monitor))
-                return null;
+            var monitor = MonitorHelper.FindWindowMonitor(frame, windows.Keys);
+            if (monitor == null || windows[monitor].Count >= MaxWindows) return;
 
-            return new WindowInfo
+            windows[monitor].Add(new WindowInfo
             {
                 Handle = h,
                 Title = title.Trim(),
                 ProcessName = GetProcessName(pid),
-                FrameRect = new RECT
-                {
-                    Left = frame.Left - monitor.Left,
-                    Top = frame.Top - monitor.Top,
-                    Right = frame.Right - monitor.Left,
-                    Bottom = frame.Bottom - monitor.Top
-                },
+                FrameRect = monitor.ToLocal(frame),
                 SourceRect = new RECT
                 {
                     Left = Math.Max(0, frame.Left - windowRect.Left),
@@ -136,7 +129,7 @@ namespace WindowScatter
                     Right = Math.Max(0, frame.Left - windowRect.Left) + frame.Width,
                     Bottom = Math.Max(0, frame.Top - windowRect.Top) + frame.Height
                 }
-            };
+            });
         }
 
         private string GetProcessName(uint pid)

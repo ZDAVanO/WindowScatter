@@ -53,6 +53,7 @@ namespace WindowScatter
 
         /// <summary>Set when the thumbnail is a rounded composition visual (see ThumbnailCompositor).</summary>
         public volatile ThumbnailCompositor.Entry? Composed;
+        public float CornerRadiusPx;
 
         /// <summary>Where the real window is.</summary>
         public ThumbRect Original;

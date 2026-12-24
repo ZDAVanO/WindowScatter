@@ -51,7 +51,6 @@ namespace WindowScatter
         private bool roundedCorners;
         private bool compositorTried;
         private ThumbnailCompositor? compositor;
-        private static volatile float cornerRadiusPx; // read by PushToDwm on the animation thread
 
         public event Action<WindowThumb, MouseButton>? ThumbClicked;
         public event Action<WindowThumb>? ThumbHovered;
@@ -103,7 +102,6 @@ namespace WindowScatter
         {
             this.dpiScale = dpiScale <= 0 ? 1.0 : dpiScale;
             this.showTitles = showTitles;
-            cornerRadiusPx = (float)(cornerRadiusDip * this.dpiScale);
 
             foreach (var layout in layoutsBottomToTop)
                 Add(layout);
@@ -126,6 +124,7 @@ namespace WindowScatter
                 Window = win,
                 ThumbnailHandle = handle,
                 Composed = composed,
+                CornerRadiusPx = (float)(cornerRadiusDip * dpiScale),
                 Original = original,
                 Current = start ?? original,
                 Slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height),
@@ -321,8 +320,8 @@ namespace WindowScatter
                 // have square corners, so round ones would show slivers of what's
                 // behind), rounding in as it shrinks: fully round at 80% of the window.
                 double shrink = thumb.Original.W > 0 ? 1 - r.W / thumb.Original.W : 1;
-                float radius = cornerRadiusPx * (float)Math.Clamp(shrink / 0.2, 0, 1);
-                ThumbnailCompositor.Instance?.Update(composed, r, opacityOverride ?? thumb.Opacity, radius);
+                float radius = thumb.CornerRadiusPx * (float)Math.Clamp(shrink / 0.2, 0, 1);
+                composed.Owner.Update(composed, r, opacityOverride ?? thumb.Opacity, radius);
                 return;
             }
 
@@ -378,7 +377,7 @@ namespace WindowScatter
             IntPtr h = thumb.ThumbnailHandle;
             thumb.ThumbnailHandle = IntPtr.Zero;
             thumb.Composed = null;
-            if (composed != null) ThumbnailCompositor.Instance?.Remove(composed);
+            if (composed != null) composed.Owner.Remove(composed);
             else if (h != IntPtr.Zero) DwmUnregisterThumbnail(h);
         }
 
@@ -471,6 +470,12 @@ namespace WindowScatter
             chromeCanvas.Children.Remove(thumb.Highlight);
             chromeCanvas.Children.Remove(thumb.Label);
             chromeCanvas.Children.Remove(thumb.CloseButton);
+        }
+
+        public void ReleaseCompositor()
+        {
+            compositor?.Dispose();
+            compositor = null;
         }
 
         public void Clear()

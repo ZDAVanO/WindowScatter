@@ -32,11 +32,12 @@ namespace WindowScatter
     /// COM objects are used through raw vtable pointers (no RCWs, so no apartment
     /// marshaling between those threads).
     /// </summary>
-    internal sealed unsafe class ThumbnailCompositor
+    internal sealed unsafe class ThumbnailCompositor : IDisposable
     {
         /// <summary>One window's thumbnail: DWM's shared visual inside a container we transform, fade and clip.</summary>
         internal sealed class Entry
         {
+            public required ThumbnailCompositor Owner;
             public IntPtr Thumbnail;  // DWM's id for it; only used as "registered" (not a DWM thumbnail handle)
             public IntPtr Shared;     // IDCompositionVisual2 from DWM
             public IntPtr Container;  // IDCompositionVisual2: placed in overlay pixels; clip and fade
@@ -53,23 +54,25 @@ namespace WindowScatter
 
         // While set on the animation thread, changes wait for CommitFrame.
         [ThreadStatic] private static bool deferCommit;
+        [ThreadStatic] private static HashSet<ThumbnailCompositor>? pending;
 
         private readonly object gate = new();
         private readonly delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, ThumbProps*, IntPtr, IntPtr*, IntPtr*, int> createShared;
+        private static readonly Lazy<IntPtr> DwmApi = new(() => NativeLibrary.Load("dwmapi.dll"));
+        private IntPtr target;
         private readonly IntPtr device; // IDCompositionDesktopDevice
         private readonly IntPtr root;   // IDCompositionVisual2
         private readonly IntPtr ownerHwnd;
         private readonly List<Entry> stack = new(); // bottom to top
         private bool dirty;
 
-        public static ThumbnailCompositor? Instance { get; private set; }
-
-        private ThumbnailCompositor(IntPtr ownerHwnd, IntPtr createShared, IntPtr device, IntPtr root)
+        private ThumbnailCompositor(IntPtr ownerHwnd, IntPtr createShared, IntPtr device, IntPtr root, IntPtr target)
         {
             this.ownerHwnd = ownerHwnd;
             this.createShared = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, ThumbProps*, IntPtr, IntPtr*, IntPtr*, int>)createShared;
             this.device = device;
             this.root = root;
+            this.target = target;
         }
 
         /// <summary>Sets up composition on the overlay window; null if this Windows can't.</summary>
@@ -78,8 +81,7 @@ namespace WindowScatter
             IntPtr device = IntPtr.Zero, target = IntPtr.Zero, root = IntPtr.Zero;
             try
             {
-                IntPtr dwmapi = NativeLibrary.Load("dwmapi.dll");
-                IntPtr fn = GetProcAddress(dwmapi, (IntPtr)147);
+                IntPtr fn = GetProcAddress(DwmApi.Value, (IntPtr)147);
                 if (fn == IntPtr.Zero)
                 {
                     Log.Info("Rounded corners: DwmpCreateSharedThumbnailVisual not found; using square thumbnails");
@@ -98,10 +100,7 @@ namespace WindowScatter
                 if (hr >= 0) hr = Commit(device);
                 if (hr < 0) { Fail("root visual", hr); Release(root); Release(target); Release(device); return null; }
 
-                // The target lives as long as the overlay window (the whole run): its
-                // reference is deliberately kept.
-                Instance = new ThumbnailCompositor(ownerHwnd, fn, device, root);
-                return Instance;
+                return new ThumbnailCompositor(ownerHwnd, fn, device, root, target);
             }
             catch (Exception ex)
             {
@@ -140,7 +139,7 @@ namespace WindowScatter
                     return null;
                 }
 
-                var e = new Entry { Thumbnail = thumbnail != IntPtr.Zero ? thumbnail : (IntPtr)(-1), Shared = shared, Width = w, Height = h };
+                var e = new Entry { Owner = this, Thumbnail = thumbnail != IntPtr.Zero ? thumbnail : (IntPtr)(-1), Shared = shared, Width = w, Height = h };
                 hr = CreateObject(device, 6, out e.Container);                   // CreateVisual
                 if (hr >= 0) hr = CreateObject(device, 6, out e.Scaler);         // CreateVisual
                 if (hr >= 0) hr = CreateObject(device, 22, out e.Clip);          // CreateRectangleClip
@@ -226,15 +225,21 @@ namespace WindowScatter
         public static void CommitFrame()
         {
             deferCommit = false;
-            var c = Instance;
-            if (c == null) return;
-            lock (c.gate)
-                c.CommitUnlessDeferred();
+            if (pending == null) return;
+            foreach (var c in pending)
+                lock (c.gate)
+                    c.CommitUnlessDeferred();
+            pending.Clear();
         }
 
         private void CommitUnlessDeferred()
         {
-            if (deferCommit || !dirty) return;
+            if (!dirty) return;
+            if (deferCommit)
+            {
+                (pending ??= new()).Add(this);
+                return;
+            }
             dirty = false;
             Commit(device);
         }
@@ -249,6 +254,20 @@ namespace WindowScatter
             Release(e.Scaler);
             Release(e.Shared);
             e.Thumbnail = e.Shared = e.Container = e.Scaler = e.Clip = e.Effect = IntPtr.Zero;
+        }
+
+        // The overlay has stopped animating and unregistered all thumbnails.
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (target == IntPtr.Zero) return;
+                dirty = false;
+                Release(target);
+                Release(root);
+                Release(device);
+                target = IntPtr.Zero;
+            }
         }
 
         private static void Fail(string what, int hr) => Log.Info($"Rounded corners: {what} failed (0x{hr:X8})");
