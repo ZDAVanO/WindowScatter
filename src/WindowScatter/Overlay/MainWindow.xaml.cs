@@ -37,7 +37,7 @@ namespace WindowScatter
         private MonitorHelper.MonitorBounds monitor = MonitorHelper.GetPrimaryMonitor();
         private double dpiScale = 1.0;
         private double refreshPeriodMs = 1000.0 / 60;
-        private WindowThumb? selected;
+        private WindowThumb? selected => overview.Selected;
         private string filter = string.Empty;
 
         // Desktop background opacity, animated between 255 and the dim level.
@@ -196,7 +196,8 @@ namespace WindowScatter
                 edge.ShowUnder(hwnd, monitor, monitor.Height - heightPx, dpiScale, 255);
             }
             RaiseTaskbars();
-            SelectClosestTo(cursor.X - monitor.Left, cursor.Y - monitor.Top, useSlots: true);
+            if (overview.IsPrimaryOverlay(this))
+                SelectClosestTo(cursor.X - monitor.Left, cursor.Y - monitor.Top, useSlots: true);
         }
 
         internal void TakeFocus()
@@ -497,7 +498,7 @@ namespace WindowScatter
             bool wasSelected = ReferenceEquals(selected, thumb);
             var center = thumb.Slot;
             thumbs.Remove(thumb);
-            if (wasSelected) selected = null;
+            if (wasSelected) Select(null);
             if (filter.Length > 0) SetFilter(filter);
             if (thumbs.Thumbs.Count == 0) return;
             if (wasSelected) SelectClosestTo(center.CenterX, center.CenterY, useSlots: true);
@@ -545,7 +546,6 @@ namespace WindowScatter
             desktop.Cleanup();
             wallpaper.Clear();
 
-            selected = null;
             selectOnLand = null;
             decorationsHidden = false;
             filter = string.Empty;
@@ -749,19 +749,13 @@ namespace WindowScatter
 
         private IEnumerable<WindowThumb> Candidates() => thumbs.Thumbs.Where(t => t.MatchesFilter);
 
-        private void Select(WindowThumb? thumb)
-        {
-            selected = thumb;
-            thumbs.SetSelected(thumb);
-        }
+        private void Select(WindowThumb? thumb) => overview.Select(thumb);
 
         internal void SetFilter(string text)
         {
             filter = text;
             int matches = thumbs.ApplyFilter(filter);
             chrome.SetFilter(filter, matches, thumbs.Thumbs.Count);
-            if (selected == null || !selected.MatchesFilter)
-                Select(Candidates().OrderBy(t => t.Slot.Y).ThenBy(t => t.Slot.X).FirstOrDefault());
         }
 
         private void SelectClosestTo(double x, double y, bool useSlots)

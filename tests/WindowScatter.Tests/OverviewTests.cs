@@ -51,6 +51,21 @@ public class OverviewTests
     }
 
     [Fact]
+    public void Filtering_keeps_one_selection_and_prefers_the_cursor_monitor_for_a_replacement()
+    {
+        var current = new WindowThumb();
+        var near = new WindowThumb();
+        var far = new WindowThumb();
+        Assert.Same(current, OverviewController.FilterSelection(current, [near], [current, far]));
+        current.MatchesFilter = false;
+        Assert.Same(near, OverviewController.FilterSelection(current, [near], [current, far]));
+        near.MatchesFilter = false;
+        Assert.Same(far, OverviewController.FilterSelection(current, [near], [current, far]));
+        far.MatchesFilter = false;
+        Assert.Null(OverviewController.FilterSelection(null, [near], [current, far]));
+    }
+
+    [Fact]
     public void Empty_monitor_has_no_layout()
     {
         Assert.Empty(WindowLayoutCalculator.Calculate([], new ThumbRect(0, 0, 1080, 1920), 1.5, true));

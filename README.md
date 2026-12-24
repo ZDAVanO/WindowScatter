@@ -90,7 +90,7 @@ Only one copy runs at a time. Launching the exe again opens the overview in the 
 
 Enable **Show overview on all monitors simultaneously** in Settings. Both hotkeys and hot corners use this setting on the next overview. Each window appears on the display containing its center. If the center falls between displays, the largest visible portion decides.
 
-Type to filter all displays. Move the pointer to a display to navigate its windows with Tab or the arrow keys. Escape clears a filter first. Selecting a window or clicking empty space on any display dismisses the whole overview. An empty display still shows the background. If all displays are empty, you get the usual “No windows to show” message.
+One selection ring follows the selected window across all displays. Type to filter all displays. Move the pointer to a display to navigate its windows with Tab or the arrow keys. Escape clears a filter first. Selecting a window or clicking empty space on any display dismisses the whole overview. An empty display still shows the background. If all displays are empty, you get the usual “No windows to show” message.
 
 ### Command line
 

@@ -24,6 +24,7 @@ namespace WindowScatter
         private double refreshPeriodMs;
         public OverlayState State { get; private set; }
         public AppSettings Settings { get; private set; }
+        public WindowThumb? Selected { get; private set; }
         public IntPtr StartedFrom { get; private set; }
         public IntPtr PreviousForeground { get; set; }
         public bool HasKeyboardHook => keyboardHook.IsInstalled;
@@ -314,20 +315,45 @@ namespace WindowScatter
             if (!HasWindows) Dismiss(null);
         }
 
+        private MainWindow CursorOverlay()
+        {
+            if (overlays.Count == 1 || !GetCursorPos(out POINT cursor)) return overlays[0];
+            var handle = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+            return overlays.FirstOrDefault(o => o.MonitorBounds.Handle == handle) ?? overlays[0];
+        }
+
         public void HandleOverlayKey(int vk, bool shift)
         {
-            var active = overlays[0];
-            if (overlays.Count > 1 && GetCursorPos(out POINT cursor))
-            {
-                var handle = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-                active = overlays.FirstOrDefault(o => o.MonitorBounds.Handle == handle) ?? active;
-            }
-            active.HandleOverlayKey(vk, shift);
+            // Navigation follows the pointer. Enter and Delete act on the visible selection.
+            var owner = (vk is VK_RETURN or VK_DELETE) && Selected is { } target
+                ? overlays.FirstOrDefault(o => o.Thumbnails.Thumbs.Contains(target))
+                : null;
+            (owner ?? CursorOverlay()).HandleOverlayKey(vk, shift);
+        }
+
+        public void Select(WindowThumb? thumb)
+        {
+            Selected = thumb;
+            // Only the overlay containing this thumbnail can show its ring and close button.
+            foreach (var overlay in overlays) overlay.Thumbnails.SetSelected(thumb);
         }
 
         public void SetFilter(string text)
         {
             foreach (var overlay in overlays) overlay.SetFilter(text);
+            var preferred = CursorOverlay();
+            Select(FilterSelection(Selected, preferred.Thumbnails.Thumbs,
+                overlays.Where(o => o != preferred).SelectMany(o => o.Thumbnails.Thumbs)));
+        }
+
+        internal static WindowThumb? FilterSelection(WindowThumb? current, IEnumerable<WindowThumb> preferred,
+            IEnumerable<WindowThumb> others)
+        {
+            if (current?.MatchesFilter == true) return current;
+            static WindowThumb? FirstMatch(IEnumerable<WindowThumb> group) =>
+                group.Where(t => t.MatchesFilter).OrderBy(t => t.Slot.Y).ThenBy(t => t.Slot.X).FirstOrDefault();
+
+            return FirstMatch(preferred) ?? FirstMatch(others);
         }
 
         /// <summary>
@@ -418,6 +444,7 @@ namespace WindowScatter
             animation.Stop();
 
             generation++;
+            Selected = null;
             foreach (var overlay in overlays) overlay.HideOverlay();
             // Only the cursor overlay stays resident between sessions.
             while (overlays.Count > 1)
