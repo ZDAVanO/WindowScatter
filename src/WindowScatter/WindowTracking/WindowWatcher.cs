@@ -59,7 +59,7 @@ namespace WindowScatter
             showHideHook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, IntPtr.Zero, callback, 0, 0, flags);
             cloakHook = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, IntPtr.Zero, callback, 0, 0, flags);
             foregroundHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, callback, 0, 0, flags);
-            // Win+D, or a window minimizing itself: a minimized window's thumbnail is blank.
+            // Reconcile windows after Win+D, minimize and restore.
             minimizeHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, callback, 0, 0, flags);
             if (showHideHook == IntPtr.Zero)
                 Log.Info("SetWinEventHook failed; windows opened while the overlay is up won't appear");

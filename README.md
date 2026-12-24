@@ -122,6 +122,8 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
   "RoundedCorners": true,
   "CornerRadius": 16,
   "BackgroundDim": 0.3,
+  "IncludeMinimizedWindows": false,
+  "ShowMinimizedWindowsInSeparateRow": false,
   "ShowWindowTitles": true,
   "CenterActiveWindow": true,
   "ShowOnAllMonitors": false,
@@ -148,6 +150,8 @@ Settings are stored in `settings.json` next to the executable (or in `%APPDATA%\
 | `RoundedCorners` | bool | `true` | Rounded thumbnail corners, like Windows 11's windows. Relies on an undocumented Windows function; where it isn't available the thumbnails stay square |
 | `CornerRadius` | double | `16` | Radius of the rounded corners in pixels at 100% scaling (1 to 24); 8 matches Windows 11's windows. The selection ring follows it |
 | `BackgroundDim` | double | `0.3` | How much the desktop is darkened behind the thumbnails (0 to 1) |
+| `IncludeMinimizedWindows` | bool | `false` | Include minimized windows on their previous monitor |
+| `ShowMinimizedWindowsInSeparateRow` | bool | `false` | Group minimized windows at the bottom when included |
 | `ShowWindowTitles` | bool | `true` | Show the title and icon under each thumbnail |
 | `ShowOnAllMonitors` | bool | `false` | Show the overview on every monitor, keeping each window on its own display |
 | `CenterActiveWindow` | bool | `true` | Put the window you were using in the middle of the overview |
@@ -171,6 +175,14 @@ F13
 ```
 
 Letters, digits, `F1`-`F24`, `Space`, `Tab`, arrows, `Home`/`End`/`PageUp`/`PageDown`, `Insert`/`Delete`, `Num0`-`Num9` and punctuation (`` ` `` `-` `=` `[` `]` `;` `'` `,` `.` `/`) are supported. An invalid hotkey falls back to `Win+W` (and is logged).
+
+### Minimized windows
+
+Enable **Include minimized windows** in Settings. The next overview places them near their restore positions with a small minimize badge. Windows that were maximized may have a different restore position. The overview has 30 slots per monitor, with regular windows taking priority.
+
+**Show minimized windows in a separate row** keeps them above the bottom edge of the work area, even if every window is minimized. An empty row takes no space. A crowded row shrinks to fit and hides labels that would overlap. Hover for a title or type to search. Disabling inclusion remembers the row preference.
+
+Click a thumbnail or press Enter to restore and activate it. Dismissing the overview leaves minimized windows alone. WindowScatter never restores windows to capture a preview.
 
 ---
 
@@ -263,7 +275,7 @@ WindowScatter/
 ## Known Limitations
 
 - Windows only; relies heavily on DWM and Win32 APIs
-- Minimized windows are not shown (DWM has nothing to draw for them)
+- Minimized previews use standard DWM thumbnails. If registration, source sizing or the initial update fails, an icon and title stand in for the preview. Windows may also report success for a blank or stale image. WindowScatter does not inspect or cache frames.
 - The exe isn't code-signed, so SmartScreen may ask for confirmation the first time you run it
 
 ---

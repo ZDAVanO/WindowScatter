@@ -103,6 +103,11 @@ namespace WindowScatter
         private WindowInfo? CenterTarget(List<WindowInfo> windows) =>
             settings.CenterActiveWindow ? windows.Find(w => w.Handle == overview.StartedFrom) : null;
 
+        private List<WindowLayout> LayoutWindows(List<WindowInfo> windows) =>
+            overview.SeparateRow
+                ? MinimizedRow.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(windows))
+                : WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(windows));
+
         internal void Prepare(MonitorHelper.MonitorBounds bounds, List<WindowInfo> allWindows, string? appFilter)
         {
             monitor = bounds;
@@ -111,7 +116,7 @@ namespace WindowScatter
             if (dpiScale <= 0) dpiScale = 1.0;
 
             var windows = appFilter == null ? allWindows : allWindows.FindAll(w => w.ProcessName == appFilter);
-            var layouts = WindowLayoutCalculator.Calculate(windows, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(windows));
+            var layouts = LayoutWindows(windows);
 
             // Size the overlay (DIPs for WPF, physical for Win32) and show it
             // off-screen first, so nothing is visible until every thumbnail is
@@ -172,7 +177,8 @@ namespace WindowScatter
             // the screen and fade out while the app's windows scatter.
             var leaving = new HashSet<WindowInfo>(allWindows.Except(windows));
             var byWindow = layouts.ToDictionary(l => l.Window);
-            var stack = allWindows.Select(w => byWindow.TryGetValue(w, out var l) ? l : LeavingLayout(w)).ToList();
+            var stack = allWindows.Where(w => !w.IsMinimized || !leaving.Contains(w))
+                .Select(w => byWindow.TryGetValue(w, out var l) ? l : LeavingLayout(w)).ToList();
             thumbs.Register(Enumerable.Reverse(stack), dpiScale, settings.ShowWindowTitles);
             foreach (var t in thumbs.Thumbs.Where(t => leaving.Contains(t.Window)).ToList())
                 thumbs.SendBackstage(t);
@@ -240,8 +246,8 @@ namespace WindowScatter
         private void EnterIdle()
         {
             if (state != OverlayState.Open || animation.IsAnimating || !overview.IsPrimaryOverlay(this)) return;
-            if (!desktop.IsActive && thumbs.Thumbs.Count == 0) return;
-            var first = thumbs.Thumbs.Count > 0 ? thumbs.Thumbs[0] : null; // never touch the live list off-thread
+            var first = thumbs.Thumbs.FirstOrDefault(t => t.ThumbnailHandle != IntPtr.Zero);
+            if (!desktop.IsActive && first == null) return;
             animation.StartKeepAlive(toggle => Pulse(toggle, first));
         }
 
@@ -255,17 +261,22 @@ namespace WindowScatter
         {
             try
             {
+                bool hadMinimized = thumbs.Thumbs.Any(t => t.Window.IsMinimized);
                 bool removed = false;
                 foreach (var t in thumbs.Thumbs.ToArray())
                 {
                     IntPtr h = t.WindowHandle;
-                    // Minimized counts as gone (its thumbnail would be blank); restored, it comes back as a new one.
-                    if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h) && !IsIconic(h) &&
+                    if (overview.IncludeMinimized)
+                    {
+                        if (windows.Any(w => w.Handle == h && w.IsMinimized == t.Window.IsMinimized &&
+                            (appFilter == null || w.ProcessName == appFilter))) continue;
+                    }
+                    else if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h) && !IsIconic(h) &&
                         (!multiple || windows.Any(w => w.Handle == h))) continue;
                     RemoveThumb(t);
                     removed = true;
                 }
-                if (!multiple && thumbs.Thumbs.Count == 0)
+                if (!overview.IncludeMinimized && !multiple && thumbs.Thumbs.Count == 0)
                 {
                     overview.Dismiss(null);
                     return;
@@ -277,7 +288,12 @@ namespace WindowScatter
                     .Where(w => appFilter == null || w.ProcessName == appFilter)
                     .Take(room)
                     .ToList(); // top of the Z-order first
-                if (fresh.Count == 0)
+                if (fresh.Count == 0 && thumbs.Thumbs.Count == 0)
+                {
+                    if (removed) RestartIdle();
+                    return;
+                }
+                if (fresh.Count == 0 && !(removed && hadMinimized))
                 {
                     if (removed) FillFreedSpace();
                     return;
@@ -290,9 +306,10 @@ namespace WindowScatter
 
                 // Make room near where each new window opened, nudging the others aside.
                 var rects = existing.Select(t => t.Slot).ToList();
-                bool reflow = false;
+                bool reflow = hadMinimized || fresh.Any(w => w.IsMinimized);
                 foreach (var win in fresh)
                 {
+                    if (reflow) break;
                     var placed = WindowLayoutCalculator.Insert(rects, win, scale, monitor.WorkArea, dpiScale, settings.ShowWindowTitles);
                     if (placed == null) { reflow = true; break; }
                     rects = placed.ToList(); // existing first, then the new ones in order
@@ -325,7 +342,7 @@ namespace WindowScatter
                 {
                     // No room even after shrinking: lay everything out again.
                     var all = fresh.Concat(existing.Select(t => t.Window).Reverse()).ToList();
-                    var layouts = WindowLayoutCalculator.Calculate(all, monitor.WorkArea, dpiScale, settings.ShowWindowTitles, CenterTarget(all));
+                    var layouts = LayoutWindows(all);
                     var byWindow = layouts.ToDictionary(l => l.Window);
                     foreach (var t in existing)
                         if (byWindow.TryGetValue(t.Window, out var l))
@@ -357,7 +374,7 @@ namespace WindowScatter
                 }
                 Log.Info($"Added {added.Count} window(s) opened while the overlay was up{(reflow ? " (re-laid out)" : "")}");
                 if (settings.KeepWallpaperAnimating)
-                    overview.WallpaperKeeper.Release(added.Select(t => t.WindowHandle));
+                    overview.WallpaperKeeper.Release(added.Where(t => !t.Window.IsMinimized).Select(t => t.WindowHandle));
 
                 if (filter.Length > 0) SetFilter(filter);
 
@@ -512,7 +529,7 @@ namespace WindowScatter
 
             if (target != null && thumbs.Thumbs.Contains(target))
             {
-                thumbs.BringToFront(target);
+                if (!target.Window.IsMinimized) thumbs.BringToFront(target);
                 // Never return a window dimmed by the filter.
                 target.Opacity = 255;
             }
@@ -658,7 +675,7 @@ namespace WindowScatter
                     else overview.Dismiss(null);
                     return;
                 case VK_RETURN:
-                    if (selected != null && selected.MatchesFilter) overview.Dismiss(selected);
+                    if (selected != null && selected.MatchesFilter) overview.Dismiss(selected, userSelected: true);
                     else if (filter.Length == 0) overview.Dismiss(null);
                     return;
                 case VK_TAB: SelectNext(shift ? -1 : 1); return;
@@ -692,7 +709,7 @@ namespace WindowScatter
         private void OnThumbClicked(WindowThumb thumb, MouseButton button)
         {
             if (state != OverlayState.Open) return;
-            if (button == MouseButton.Left) overview.Dismiss(thumb);
+            if (button == MouseButton.Left) overview.Dismiss(thumb, userSelected: true);
             else if (button == MouseButton.Middle) CloseWindow(thumb);
         }
 
@@ -732,10 +749,15 @@ namespace WindowScatter
 
             if (IsWindow(h) && IsWindowVisible(h) && !IsCloaked(h))
             {
-                overview.Dismiss(thumb);
+                if (!overview.IncludeMinimized || !IsIconic(h)) overview.Dismiss(thumb);
                 return;
             }
 
+            if (overview.IncludeMinimized)
+            {
+                overview.SyncWindows();
+                return;
+            }
             RemoveThumb(thumb);
             if (!overview.HasWindows)
                 overview.Dismiss(null);

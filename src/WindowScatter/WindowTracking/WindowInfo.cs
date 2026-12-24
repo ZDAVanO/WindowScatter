@@ -7,6 +7,8 @@ namespace WindowScatter
     internal sealed class WindowInfo
     {
         public IntPtr Handle;
+        public bool IsMinimized;
+        public bool InMinimizedRow;
         public string Title = string.Empty;
         public string ProcessName = string.Empty;
 
@@ -85,6 +87,7 @@ namespace WindowScatter
         public Border CloseButton = null!; // the visible × (chrome window)
         public Border CloseTarget = null!; // its click target (overlay)
         public Image LabelIcon = null!;
+        public MinimizedDecoration? Decoration;
     }
 
     internal enum ThumbFade { None, Out, In }

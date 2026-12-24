@@ -28,6 +28,8 @@ namespace WindowScatter
         public IntPtr StartedFrom { get; private set; }
         public IntPtr PreviousForeground { get; set; }
         public bool HasKeyboardHook => keyboardHook.IsInstalled;
+        public bool IncludeMinimized { get; private set; }
+        public bool SeparateRow { get; private set; }
         public bool HasWindows => overlays.Any(o => o.Thumbnails.Thumbs.Count > 0);
         public readonly WallpaperKeeper WallpaperKeeper = new();
 
@@ -234,8 +236,10 @@ namespace WindowScatter
             try
             {
                 GetCursorPos(out POINT cursor);
+                IncludeMinimized = Settings.IncludeMinimizedWindows;
+                SeparateRow = Settings.UseMinimizedRow;
                 var monitors = MonitorHelper.GetOverviewMonitors(cursor, Settings.ShowOnAllMonitors);
-                var groups = enumerator.EnumerateVisibleWindows(monitors);
+                var groups = enumerator.EnumerateVisibleWindows(monitors, IncludeMinimized);
                 if (groups.Values.All(group => group.Count == 0))
                 {
                     State = OverlayState.Hidden;
@@ -272,19 +276,20 @@ namespace WindowScatter
 
                 var visible = overlays.SelectMany(o => o.Thumbnails.Thumbs).ToArray();
                 if (Settings.KeepWallpaperAnimating)
-                    WallpaperKeeper.Release(visible.Select(t => t.WindowHandle));
+                    WallpaperKeeper.Release(visible.Where(t => !t.Window.IsMinimized).Select(t => t.WindowHandle));
 
                 // Submit all displays together at the fastest refresh period. DWM
                 // presents each display at its own cadence.
                 refreshPeriodMs = overlays.Min(o => o.RefreshPeriodMs);
                 var backstage = overlays.SelectMany(o => o.Thumbnails.Backstage).ToHashSet();
                 var surfaces = overlays.ToArray();
-                var pulseTarget = visible.LastOrDefault();
+                var pulseTarget = visible.LastOrDefault(t => !t.Window.IsMinimized);
                 scatterStarted = true;
                 animation.Animate(visible.Concat(backstage).ToArray(), t => t.Slot, Settings.AnimationSpeed, refreshPeriodMs,
                     e => { foreach (var surface in surfaces) surface.ScatterFrame(e); },
                     OnScatterComplete, "scatter",
                     warmUp: toggle => surfaces[0].Pulse(toggle, pulseTarget),
+                    pop: t => t.Window.IsMinimized,
                     fade: t => backstage.Contains(t) ? ThumbFade.Out : ThumbFade.None);
 
                 if (pendingDismiss)
@@ -305,14 +310,21 @@ namespace WindowScatter
             SyncWindows();
         }
 
-        private void SyncWindows()
+        internal void SyncWindows()
         {
             if (State != OverlayState.Open || shuttingDown) return;
+            var previous = Selected;
             var monitors = overlays.Select(o => o.MonitorBounds).ToList();
-            var groups = enumerator.EnumerateVisibleWindows(monitors);
+            var groups = enumerator.EnumerateVisibleWindows(monitors, IncludeMinimized);
             foreach (var overlay in overlays)
                 overlay.SyncWindows(groups[overlay.MonitorBounds], appFilter, overlays.Count > 1);
             if (!HasWindows) Dismiss(null);
+            else if (IncludeMinimized && previous != null && previous != Selected)
+            {
+                var candidates = overlays.SelectMany(o => o.Thumbnails.Thumbs).Where(t => t.MatchesFilter);
+                Select(candidates.FirstOrDefault(t => t.WindowHandle == previous.WindowHandle)
+                    ?? Selected ?? candidates.FirstOrDefault());
+            }
         }
 
         private MainWindow CursorOverlay()
@@ -391,7 +403,7 @@ namespace WindowScatter
         /// thumbnails currently are, so it can interrupt the opening animation),
         /// then activates <paramref name="target"/> or the previously active window.
         /// </summary>
-        public void Dismiss(WindowThumb? target)
+        public void Dismiss(WindowThumb? target, bool userSelected = false)
         {
             if (State == OverlayState.Hidden || State == OverlayState.Closing) return;
             if (State == OverlayState.Opening && !scatterStarted)
@@ -406,25 +418,26 @@ namespace WindowScatter
             var returning = overlays.SelectMany(o => o.Thumbnails.Backstage).ToHashSet();
             var all = overlays.SelectMany(o => o.Thumbnails.Thumbs).Concat(returning).ToArray();
             var surfaces = overlays.ToArray();
-            animation.Animate(all, t => t.Original, Settings.ReturnDuration, refreshPeriodMs,
+            animation.Animate(all, t => t.Window.IsMinimized ? t.Current.Scaled(0.85) : t.Original, Settings.ReturnDuration, refreshPeriodMs,
                 e => { foreach (var surface in surfaces) surface.ReturnFrame(e); },
-                () => FinishDismiss(target), "return",
-                fade: t => returning.Contains(t) ? ThumbFade.In : ThumbFade.None);
+                () => FinishDismiss(target, userSelected), "return",
+                fade: t => t.Window.IsMinimized ? ThumbFade.Out : returning.Contains(t) ? ThumbFade.In : ThumbFade.None);
         }
 
-        private void FinishDismiss(WindowThumb? target)
+        private void FinishDismiss(WindowThumb? target, bool userSelected)
         {
             try
             {
                 if (target != null && IsWindow(target.WindowHandle))
                 {
-                    if (IsIconic(target.WindowHandle))
-                        ShowWindow(target.WindowHandle, SW_RESTORE);
-                    // Do this while the overlay still owns the foreground, otherwise
-                    // Windows' foreground lock can refuse it.
-                    ForceForegroundWindow(target.WindowHandle);
+                    bool minimized = IsIconic(target.WindowHandle);
+                    if (!minimized || !IncludeMinimized || userSelected)
+                    {
+                        if (minimized) ShowWindow(target.WindowHandle, SW_RESTORE);
+                        ForceForegroundWindow(target.WindowHandle);
+                    }
                 }
-                else if (PreviousForeground != IntPtr.Zero && IsWindow(PreviousForeground))
+                else if (PreviousForeground != IntPtr.Zero && IsWindow(PreviousForeground) && (!IncludeMinimized || !IsIconic(PreviousForeground)))
                 {
                     ForceForegroundWindow(PreviousForeground);
                 }
