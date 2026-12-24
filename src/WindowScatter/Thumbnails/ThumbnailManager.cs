@@ -98,23 +98,25 @@ namespace WindowScatter
         /// bottom-most: DWM stacks thumbnails in registration order). Thumbnails
         /// start exactly over their real windows.
         /// </summary>
-        public void Register(IEnumerable<WindowLayout> layoutsBottomToTop, double dpiScale, bool showTitles)
+        public void Register(IEnumerable<WindowLayout> layoutsBottomToTop, double dpiScale, bool showTitles, MinimizedPreviews previews)
         {
             this.dpiScale = dpiScale <= 0 ? 1.0 : dpiScale;
             this.showTitles = showTitles;
 
             foreach (var layout in layoutsBottomToTop)
-                Add(layout);
+                Add(layout, previews);
         }
 
         /// <summary>
         /// Registers one more thumbnail on top of the others, starting over its real
         /// window. Also used for windows that open while the overlay is up.
         /// </summary>
-        public WindowThumb? Add(WindowLayout layout, ThumbRect? start = null, byte? startOpacity = null)
+        public WindowThumb? Add(WindowLayout layout, MinimizedPreviews previews, ThumbRect? start = null, byte? startOpacity = null)
         {
             var win = layout.Window;
-            var (handle, composed) = RegisterThumbnail(win);
+            var (handle, composed) = win.IsMinimized
+                ? (previews.Take(win), (ThumbnailCompositor.Entry?)null)
+                : RegisterThumbnail(win);
             if (handle == IntPtr.Zero && !win.IsMinimized)
                 return null;
 
@@ -387,22 +389,43 @@ namespace WindowScatter
         /// <summary>Where rounded thumbnails go, or null while they're off (or unavailable).</summary>
         public ThumbnailCompositor? Compositor => roundedCorners ? compositor : null;
 
+        // Register once, after the desktop layer but before layout. Transfer each handle to
+        // its thumbnail and release any left over if layout or registration is interrupted.
+        internal sealed class MinimizedPreviews(IntPtr destination) : IDisposable
+        {
+            private readonly Dictionary<WindowInfo, IntPtr> pending = new();
+
+            public void Prepare(List<WindowInfo> windows)
+            {
+                for (int i = windows.Count - 1; i >= 0; i--)
+                {
+                    var source = windows[i];
+                    if (!source.IsMinimized) continue;
+                    if (DwmRegisterThumbnail(destination, source.Handle, out var preview) != 0 || preview == IntPtr.Zero)
+                        continue;
+                    if (DwmQueryThumbnailSourceSize(preview, out var size) != 0 || size.cx <= 0 || size.cy <= 0)
+                    {
+                        DwmUnregisterThumbnail(preview);
+                        continue;
+                    }
+                    pending.Add(source, preview);
+                    source.SourceRect = new RECT { Right = size.cx, Bottom = size.cy };
+                }
+            }
+
+            public IntPtr Take(WindowInfo source) =>
+                pending.Remove(source, out var preview) ? preview : IntPtr.Zero;
+
+            public void Dispose()
+            {
+                foreach (var preview in pending.Values) DwmUnregisterThumbnail(preview);
+                pending.Clear();
+            }
+        }
+
         /// <summary>A rounded composition thumbnail if enabled and possible, else a plain DWM one.</summary>
         private (IntPtr handle, ThumbnailCompositor.Entry? composed) RegisterThumbnail(WindowInfo source)
         {
-            if (source.IsMinimized)
-            {
-                // The restore rectangle describes placement, not the pixels available from DWM.
-                if (DwmRegisterThumbnail(ownerHwnd, source.Handle, out IntPtr preview) != 0 || preview == IntPtr.Zero)
-                    return (IntPtr.Zero, null);
-                if (DwmQueryThumbnailSourceSize(preview, out var size) != 0 || size.cx <= 0 || size.cy <= 0)
-                {
-                    DwmUnregisterThumbnail(preview);
-                    return (IntPtr.Zero, null);
-                }
-                source.SourceRect = new RECT { Right = size.cx, Bottom = size.cy };
-                return (preview, null);
-            }
             if (roundedCorners && compositor?.Add(source.Handle, source.SourceRect) is { } e)
                 return (e.Thumbnail, e);
             return DwmRegisterThumbnail(ownerHwnd, source.Handle, out IntPtr h) == 0 && h != IntPtr.Zero ? (h, null) : (IntPtr.Zero, null);

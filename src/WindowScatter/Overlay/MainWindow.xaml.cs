@@ -116,7 +116,6 @@ namespace WindowScatter
             if (dpiScale <= 0) dpiScale = 1.0;
 
             var windows = appFilter == null ? allWindows : allWindows.FindAll(w => w.ProcessName == appFilter);
-            var layouts = LayoutWindows(windows);
 
             // Size the overlay (DIPs for WPF, physical for Win32) and show it
             // off-screen first, so nothing is visible until every thumbnail is
@@ -170,6 +169,9 @@ namespace WindowScatter
             }
             desktopOpacity = 255;
 
+            using var previews = new ThumbnailManager.MinimizedPreviews(hwnd);
+            previews.Prepare(windows);
+            var layouts = LayoutWindows(windows);
             thumbs.SetHighlightColor(settings.ResolveHighlightColor(), settings.HighlightGlow);
             // Enumeration is top-first; DWM stacks in registration order. In
             // current-app mode the other windows are registered too, in their place
@@ -179,7 +181,7 @@ namespace WindowScatter
             var byWindow = layouts.ToDictionary(l => l.Window);
             var stack = allWindows.Where(w => !w.IsMinimized || !leaving.Contains(w))
                 .Select(w => byWindow.TryGetValue(w, out var l) ? l : LeavingLayout(w)).ToList();
-            thumbs.Register(Enumerable.Reverse(stack), dpiScale, settings.ShowWindowTitles);
+            thumbs.Register(Enumerable.Reverse(stack), dpiScale, settings.ShowWindowTitles, previews);
             foreach (var t in thumbs.Thumbs.Where(t => leaving.Contains(t.Window)).ToList())
                 thumbs.SendBackstage(t);
         }
@@ -299,6 +301,9 @@ namespace WindowScatter
                     return;
                 }
 
+                using var previews = new ThumbnailManager.MinimizedPreviews(hwnd);
+                previews.Prepare(fresh);
+
                 // Same scale as the thumbnails already shown.
                 var existing = thumbs.Thumbs.ToList();
                 var scales = existing.Where(t => t.Original.W > 0).Select(t => t.Slot.W / t.Original.W).OrderBy(x => x).ToList();
@@ -360,7 +365,7 @@ namespace WindowScatter
                 foreach (var layout in Enumerable.Reverse(newLayouts))
                 {
                     var slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height);
-                    var t = thumbs.Add(layout, slot.Scaled(0.75), startOpacity: 0);
+                    var t = thumbs.Add(layout, previews, slot.Scaled(0.75), startOpacity: 0);
                     if (t == null) continue;
                     thumbs.HideLabel(t);
                     added.Add(t);

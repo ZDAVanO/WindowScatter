@@ -23,8 +23,11 @@ namespace WindowScatter
         /// </summary>
         public RECT SourceRect;
 
-        public int Width => FrameRect.Width;
-        public int Height => FrameRect.Height;
+        // Keep the restore position for spatial placement, but size the slot from the actual preview.
+        private RECT LayoutRect => IsMinimized && SourceRect.Width > 0 && SourceRect.Height > 0
+            ? SourceRect : FrameRect;
+        public int Width => LayoutRect.Width;
+        public int Height => LayoutRect.Height;
     }
 
     /// <summary>A rectangle in physical pixels relative to the overlay's monitor.</summary>
