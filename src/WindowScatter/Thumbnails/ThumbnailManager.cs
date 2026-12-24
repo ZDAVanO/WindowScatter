@@ -117,7 +117,7 @@ namespace WindowScatter
         {
             var win = layout.Window;
             var (handle, composed) = RegisterThumbnail(win);
-            if (handle == IntPtr.Zero)
+            if (handle == IntPtr.Zero && !win.IsMinimized)
                 return null;
 
             var original = new ThumbRect(win.FrameRect.Left, win.FrameRect.Top, win.FrameRect.Width, win.FrameRect.Height);
@@ -131,8 +131,15 @@ namespace WindowScatter
                 Slot = new ThumbRect(layout.X, layout.Y, layout.Width, layout.Height),
             };
 
+            if (win.IsMinimized)
+            {
+                thumb.Current = start ?? thumb.Slot.Scaled(0.75);
+                thumb.ShownOpacity = startOpacity ?? 0;
+                if (handle != IntPtr.Zero && !UpdatePlainThumbnail(thumb, thumb.Current, thumb.ShownOpacity))
+                    Unregister(thumb);
+            }
+            else PushToDwm(thumb, startOpacity);
             CreateElements(thumb);
-            PushToDwm(thumb, startOpacity);
             thumbs.Add(thumb);
             return thumb;
         }
@@ -159,6 +166,17 @@ namespace WindowScatter
             thumb.ClickTarget.MouseDown += ClickTarget_MouseDown;
             thumb.ClickTarget.MouseEnter += ClickTarget_MouseEnter;
             hitCanvas.Children.Add(thumb.ClickTarget);
+
+            if (thumb.Window.IsMinimized)
+            {
+                bool placeholder = thumb.ThumbnailHandle == IntPtr.Zero;
+                if (placeholder || !thumb.Window.InMinimizedRow)
+                {
+                    thumb.Decoration = new MinimizedDecoration(thumb.Window, placeholder);
+                    chromeCanvas.Children.Add(thumb.Decoration);
+                }
+                thumb.ClickTarget.ToolTip = thumb.Window.Title;
+            }
 
             thumb.Highlight = new Border
             {
@@ -281,7 +299,8 @@ namespace WindowScatter
             Canvas.SetLeft(thumb.Highlight, x - RingGap);
             Canvas.SetTop(thumb.Highlight, y - RingGap);
 
-            double maxLabel = Math.Max(160, w + 40);
+            thumb.Decoration?.Position(x, y, w, h, thumb.LabelIcon.Source);
+            double maxLabel = thumb.Window.InMinimizedRow ? w : Math.Max(160, w + 40);
             var text = (TextBlock)((StackPanel)thumb.Label.Child).Children[1];
             text.MaxWidth = Math.Max(60, maxLabel - 50);
             thumb.Label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -326,11 +345,16 @@ namespace WindowScatter
                 return;
             }
 
+            UpdatePlainThumbnail(thumb, r, opacityOverride ?? thumb.Opacity);
+        }
+
+        private static bool UpdatePlainThumbnail(WindowThumb thumb, ThumbRect r, byte opacity)
+        {
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcSource = thumb.Window.SourceRect,
-                opacity = opacityOverride ?? thumb.Opacity,
+                opacity = opacity,
                 fVisible = true,
                 fSourceClientAreaOnly = false,
             };
@@ -338,7 +362,7 @@ namespace WindowScatter
             props.rcDestination.Top = (int)Math.Round(r.Y);
             props.rcDestination.Right = (int)Math.Round(r.X + r.W);
             props.rcDestination.Bottom = (int)Math.Round(r.Y + r.H);
-            DwmUpdateThumbnailProperties(handle, ref props);
+            return DwmUpdateThumbnailProperties(thumb.ThumbnailHandle, ref props) == 0;
         }
 
         /// <summary>
@@ -367,6 +391,19 @@ namespace WindowScatter
         /// <summary>A rounded composition thumbnail if enabled and possible, else a plain DWM one.</summary>
         private (IntPtr handle, ThumbnailCompositor.Entry? composed) RegisterThumbnail(WindowInfo source)
         {
+            if (source.IsMinimized)
+            {
+                // The restore rectangle describes placement, not the pixels available from DWM.
+                if (DwmRegisterThumbnail(ownerHwnd, source.Handle, out IntPtr preview) != 0 || preview == IntPtr.Zero)
+                    return (IntPtr.Zero, null);
+                if (DwmQueryThumbnailSourceSize(preview, out var size) != 0 || size.cx <= 0 || size.cy <= 0)
+                {
+                    DwmUnregisterThumbnail(preview);
+                    return (IntPtr.Zero, null);
+                }
+                source.SourceRect = new RECT { Right = size.cx, Bottom = size.cy };
+                return (preview, null);
+            }
             if (roundedCorners && compositor?.Add(source.Handle, source.SourceRect) is { } e)
                 return (e.Thumbnail, e);
             return DwmRegisterThumbnail(ownerHwnd, source.Handle, out IntPtr h) == 0 && h != IntPtr.Zero ? (h, null) : (IntPtr.Zero, null);
@@ -391,7 +428,9 @@ namespace WindowScatter
                 if (interactive)
                 {
                     PositionElements(t, t.Current);
-                    t.Label.Visibility = showTitles ? Visibility.Visible : Visibility.Collapsed;
+                    bool fits = !t.Window.InMinimizedRow || t.Current.W >= MinimizedRow.LabelWidth * dpiScale;
+                    t.Label.Visibility = showTitles && fits && t.ThumbnailHandle != IntPtr.Zero
+                        ? Visibility.Visible : Visibility.Collapsed;
                 }
                 t.ClickTarget.IsHitTestVisible = interactive;
                 t.CloseTarget.IsHitTestVisible = interactive && t.CloseButton.Opacity > 0;
@@ -427,6 +466,7 @@ namespace WindowScatter
                 t.MatchesFilter = match;
                 t.Opacity = match ? (byte)255 : (byte)70;
                 t.Label.Background = match ? LabelBackground : DimmedLabelBackground;
+                if (t.Decoration != null) t.Decoration.Opacity = match ? 1 : 0.28;
                 t.Label.Opacity = match ? 1 : 0.45;
                 PushToDwm(t);
                 if (match) matches++;
@@ -468,6 +508,7 @@ namespace WindowScatter
         {
             hitCanvas.Children.Remove(thumb.ClickTarget);
             hitCanvas.Children.Remove(thumb.CloseTarget);
+            if (thumb.Decoration != null) chromeCanvas.Children.Remove(thumb.Decoration);
             chromeCanvas.Children.Remove(thumb.Highlight);
             chromeCanvas.Children.Remove(thumb.Label);
             chromeCanvas.Children.Remove(thumb.CloseButton);

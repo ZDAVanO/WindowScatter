@@ -65,6 +65,11 @@ namespace WindowScatter
         /// <summary>How much the desktop is darkened behind the thumbnails (0 = none, 1 = black).</summary>
         public double BackgroundDim { get; set; } = DefaultBackgroundDim;
 
+        public bool IncludeMinimizedWindows { get; set; }
+        public bool ShowMinimizedWindowsInSeparateRow { get; set; }
+
+        internal bool UseMinimizedRow => IncludeMinimizedWindows && ShowMinimizedWindowsInSeparateRow;
+
         public bool ShowWindowTitles { get; set; } = true;
 
         /// <summary>Put the window you were using in the middle of the overview.</summary>

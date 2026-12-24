@@ -57,6 +57,8 @@ namespace WindowScatter
             GlowBox.IsChecked = s.HighlightGlow;
             RoundedBox.IsChecked = s.RoundedCorners;
             RadiusSlider.Value = s.CornerRadius;
+            MinimizedBox.IsChecked = s.IncludeMinimizedWindows;
+            MinimizedRowBox.IsChecked = s.ShowMinimizedWindowsInSeparateRow;
             TitlesBox.IsChecked = s.ShowWindowTitles;
             CenterBox.IsChecked = s.CenterActiveWindow;
 
@@ -98,6 +100,7 @@ namespace WindowScatter
         private sealed record Form(
             string Hotkey, string AppHotkey, bool HotCorner, string Corner, int Delay, bool Fullscreen,
             bool Blur, double Dim, double BlurStrength, string Color, bool Glow, bool Rounded, double Radius,
+            bool Minimized, bool MinimizedRow,
             bool Titles, bool Center, double Speed, double? ReturnSpeed, bool Wallpaper, bool Updates, bool Startup);
 
         private Form ReadForm() => new(
@@ -114,6 +117,8 @@ namespace WindowScatter
             GlowBox.IsChecked == true,
             RoundedBox.IsChecked == true,
             Math.Round(RadiusSlider.Value),
+            MinimizedBox.IsChecked == true,
+            MinimizedRowBox.IsChecked == true,
             TitlesBox.IsChecked == true,
             CenterBox.IsChecked == true,
             Math.Round(SpeedSlider.Value, 2),
@@ -144,6 +149,8 @@ namespace WindowScatter
                 if (f.Glow != was.Glow) s.HighlightGlow = f.Glow;
                 if (f.Rounded != was.Rounded) s.RoundedCorners = f.Rounded;
                 if (f.Radius != was.Radius) s.CornerRadius = f.Radius;
+                if (f.Minimized != was.Minimized) s.IncludeMinimizedWindows = f.Minimized;
+                if (f.MinimizedRow != was.MinimizedRow) s.ShowMinimizedWindowsInSeparateRow = f.MinimizedRow;
                 if (f.Titles != was.Titles) s.ShowWindowTitles = f.Titles;
                 if (f.Center != was.Center) s.CenterActiveWindow = f.Center;
                 if (f.Speed != was.Speed) s.AnimationSpeed = f.Speed;

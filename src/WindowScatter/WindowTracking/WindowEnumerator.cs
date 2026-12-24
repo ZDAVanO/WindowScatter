@@ -41,18 +41,22 @@ namespace WindowScatter
         public static IntPtr ShownOwnWindow { get; set; }
         private readonly Dictionary<uint, string> processNames = new Dictionary<uint, string>();
 
-        public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds monitor)
+        public List<WindowInfo> EnumerateVisibleWindows(MonitorHelper.MonitorBounds monitor, bool includeMinimized = false)
         {
             var windows = new List<WindowInfo>();
+            var minimized = includeMinimized ? new List<WindowInfo>() : null;
             processNames.Clear(); // PIDs get reused; only cache within one pass
 
             EnumWindows((h, _) =>
             {
                 try
                 {
-                    var info = TryCreate(h, monitor);
+                    var info = TryCreate(h, monitor, minimized != null && minimized.Count < MaxWindows);
                     if (info != null)
-                        windows.Add(info);
+                    {
+                        if (info.IsMinimized) minimized!.Add(info);
+                        else windows.Add(info);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -61,7 +65,13 @@ namespace WindowScatter
                 return windows.Count < MaxWindows;
             }, IntPtr.Zero);
 
+            if (minimized != null) AppendMinimized(windows, minimized);
             return windows;
+        }
+
+        internal static void AppendMinimized(List<WindowInfo> windows, List<WindowInfo> minimized)
+        {
+            windows.AddRange(minimized.Take(MaxWindows - windows.Count));
         }
 
         /// <summary>Whether Alt+Tab would list this window (any monitor).</summary>
@@ -79,9 +89,11 @@ namespace WindowScatter
             return !ExcludedClasses.Contains(GetWindowClass(h));
         }
 
-        private WindowInfo? TryCreate(IntPtr h, MonitorHelper.MonitorBounds monitor)
+        private WindowInfo? TryCreate(IntPtr h, MonitorHelper.MonitorBounds monitor, bool includeMinimized)
         {
-            if (!IsWindowVisible(h) || IsIconic(h))
+            if (!IsWindowVisible(h)) return null;
+            bool minimized = IsIconic(h);
+            if (minimized && !includeMinimized)
                 return null;
 
             int ex = GetWindowLong(h, GWL_EXSTYLE);
@@ -108,18 +120,26 @@ namespace WindowScatter
             if (ExcludedClasses.Contains(GetWindowClass(h)))
                 return null;
 
-            if (!GetWindowRect(h, out RECT windowRect) || !TryGetFrameBounds(h, out RECT frame))
+            RECT windowRect, frame;
+            if (minimized)
+            {
+                if (!MinimizedPlacement.TryGetFrame(h, monitor, (ex & WS_EX_TOOLWINDOW) != 0, out frame))
+                    return null;
+                windowRect = frame;
+            }
+            else if (!GetWindowRect(h, out windowRect) || !TryGetFrameBounds(h, out frame))
                 return null;
 
             if (frame.Width < MinSize || frame.Height < MinSize)
                 return null;
 
-            if (!MonitorHelper.IsWindowOnMonitor(frame, monitor))
+            if (!minimized && !MonitorHelper.IsWindowOnMonitor(frame, monitor))
                 return null;
 
             return new WindowInfo
             {
                 Handle = h,
+                IsMinimized = minimized,
                 Title = title.Trim(),
                 ProcessName = GetProcessName(pid),
                 FrameRect = new RECT
